@@ -1,6 +1,6 @@
 # M03 — TODO · GitHub Analyzer & Authorship Forensics
 
-> **Completion: ~89%** — 14 of 18 functional requirements met, 4 partly (`(14 + ½ × 4) ÷ 18`), counted from the spec on 2026-10-22. The analysis pipeline, the HTTP service and the safety gates are built and tested (174 tests). **What is left is not code:** the front-end, a database and object store, and every number that needs real students' repositories.
+> **Completion: ~92%** — 15 of 18 functional requirements met, 3 partly (`(15 + ½ × 3) ÷ 18`), counted from the spec on 2026-10-22; FR-3.17 measured and met on 2026-12-02 (p95 18.1 s end to end on eight real repos). The analysis pipeline, the HTTP service and the safety gates are built and tested (174 tests). **What is left is not code:** the front-end, a database and object store, and every number that needs real students' repositories.
 >
 > _Method: `(met + ½ × partial) ÷ total`, counted from the spec. One measure applied the same way to all nineteen modules so they compare; it counts requirements, not screens or gates. It is generous to this module in one way: FR-3.18 is "met" on the back end only, because there is no screen yet._
 
@@ -91,7 +91,7 @@ Spec §4. This is the authoritative list.
 | FR-3.14 | ✅ **Never lower any score due to repo quality or absence** | P0 | The module emits no score. Every object that could touch one carries `score_effect: 0` / `affects_score: false` and a test pins it |
 | FR-3.15 | ✅ Never surface an authenticity/plagiarism verdict to the student | P0 | `guard.py` fails closed on any payload with a forbidden key or banned word |
 | FR-3.16 | ✅ Handle squashed history by reporting "cannot determine", not a fabricated number | P0 | `contribution.py` |
-| FR-3.17 | 🟡 Complete p95 in ≤ 90 s for a median student repo | P0 | Per-stage timings are recorded. A 60-commit synthetic repo analyses in a few seconds locally. Not measured with a real clone over the network, or on real repos |
+| FR-3.17 | ✅ Complete p95 in ≤ 90 s for a median student repo | P0 | Measured 2026-12-02 on eight real student repos, cloned over the network (`analyse_repo('owner/name')`, no model): median 14.7 s, **p95 18.1 s**, max 18.1 s end to end. The analysis itself took 1.9–10.0 s; the rest is the clone. Heaviest stages: `contribution` (≤ 2.8 s) and `snapshot` (≤ 3.6 s) |
 | FR-3.18 | ✅ Support the full no-repo path with an equivalent project round | P0 | `no_repo.py`: same four-step ladder, professor-style, plus three 6-hour starter builds. Back end only |
 
 ---
