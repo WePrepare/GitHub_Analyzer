@@ -13,10 +13,11 @@ Rules the shell enforces:
 from __future__ import annotations
 
 import os
+import time
 from typing import Iterator
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import coding_profiles, guard, identity, intake, snapshot
@@ -67,20 +68,53 @@ def _err(status: int, code: str, message: str, offer: list[str] | None = None, h
     return JSONResponse({"error": {"code": code, "message": message, "offer": offer or []}}, status_code=status, headers=headers)
 
 
+STATE_TTL_S = 600            # a sign-in must finish within 10 minutes
+TOKEN_TTL_S = 8 * 3600       # a connection is forgotten after 8 hours; the student connects again
+MAX_PENDING_STATES = 1000    # unfinished sign-ins held at once
+
 _STATUS = {"private_or_missing": 404, "rate_limited": 503, "unreachable": 502, "unauthorised": 401, "oauth_failed": 400}
 
 
 def create_app(service: AnalyzerService | None = None, client_id: str | None = None, client_secret: str | None = None,
                redirect_uri: str | None = None, client_factory=intake.GitHubClient,
-               profiles: CodingProfiles | None = None) -> FastAPI:
+               profiles: CodingProfiles | None = None, clock=time.monotonic) -> FastAPI:
     svc = service or AnalyzerService(os.environ.get("GHA_STORAGE", "gha_storage"))
     book = profiles or CodingProfiles()
     client_id = client_id or os.environ.get("GITHUB_CLIENT_ID")
     client_secret = client_secret or os.environ.get("GITHUB_CLIENT_SECRET")
     redirect_uri = redirect_uri or os.environ.get("GITHUB_REDIRECT_URI")
     app = FastAPI(title="M03 GitHub Analyzer", docs_url=None, redoc_url=None)
-    states: dict[str, str] = {}              # oauth state -> candidate
-    tokens: dict[str, str] = {}              # candidate -> token (memory only: not persisted, not logged)
+    states: dict[str, tuple[str, float]] = {}   # oauth state -> (candidate, issued at); expires after STATE_TTL_S
+    token_book: dict[str, tuple[str, float]] = {}  # candidate -> (token, issued at); memory only: not persisted, not logged
+
+    class _Tokens:
+        """Candidate -> GitHub token, forgotten after TOKEN_TTL_S. Same read API as the dict it replaced."""
+
+        def get(self, candidate, default=None):
+            hit = token_book.get(candidate)
+            if hit is None:
+                return default
+            if clock() - hit[1] > TOKEN_TTL_S:
+                token_book.pop(candidate, None)
+                return default
+            return hit[0]
+
+        def __contains__(self, candidate):
+            return self.get(candidate) is not None
+
+        def __setitem__(self, candidate, token):
+            token_book[candidate] = (token, clock())
+
+        def pop(self, candidate, default=None):
+            hit = token_book.pop(candidate, None)
+            return hit[0] if hit else default
+
+    tokens = _Tokens()
+
+    def purge_states() -> None:
+        now = clock()
+        for k in [k for k, (_, t) in states.items() if now - t > STATE_TTL_S]:
+            states.pop(k, None)
 
     def who(x_candidate_id: str | None) -> str:
         if not x_candidate_id:
@@ -127,14 +161,23 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
         candidate = who(x_candidate_id)
         if not (client_id and redirect_uri):
             return _err(503, "oauth_not_configured", "Connecting to GitHub is not set up here. Paste a link to your repository instead.", ["paste_link"])
+        purge_states()
+        if len(states) >= MAX_PENDING_STATES:
+            return _err(429, "oauth_busy", "Too many sign-ins are waiting. Try again in a few minutes, or paste a link to your repository.", ["paste_link"])
         state = intake.new_state()
-        states[state] = candidate
-        return RedirectResponse(intake.authorize_url(client_id, redirect_uri, state), status_code=307)
+        states[state] = (candidate, clock())
+        # JSON, not a redirect: the front end calls this with X-Candidate-Id (a browser navigation cannot send that header)
+        # and then moves the browser to `url` itself.
+        return _ok({"url": intake.authorize_url(client_id, redirect_uri, state)})
 
     @app.get("/v1/github/callback")
     def callback(code: str, state: str, x_candidate_id: str | None = Header(None)):
-        candidate = who(x_candidate_id)
-        if states.pop(state, None) != candidate or not (client_id and client_secret):
+        # GitHub sends the browser back here, and a redirect cannot carry X-Candidate-Id, so the one-time `state`
+        # (issued to a known candidate by /authorize) identifies them. If a header is present it must agree.
+        purge_states()
+        issued = states.pop(state, None)
+        candidate = issued[0] if issued else None
+        if candidate is None or (x_candidate_id and x_candidate_id != candidate) or not (client_id and client_secret):
             return _err(400, "oauth_state", "That sign-in link has expired. Start again, or paste a link to your repository.", ["connect", "paste_link"])
         c = client_factory(None)
         tokens[candidate] = c.exchange_code(client_id, client_secret, code)
@@ -146,7 +189,12 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
         if candidate not in tokens:
             return _err(401, "not_connected", "Connect GitHub, or paste a link to your repository.", ["connect", "paste_link"])
         c = client_for(candidate)
-        return _ok({"repos": c.search_repos(q, resume_title)} if q else c.list_repos(resume_title))
+        try:
+            return _ok({"repos": c.search_repos(q, resume_title)} if q else c.list_repos(resume_title))
+        except intake.IntakeError as exc:
+            if exc.code == "unauthorised":          # GitHub revoked or expired it: forget it so the next call says "connect"
+                tokens.pop(candidate, None)
+            raise
 
     # ---- repositories -----------------------------------------------------------------------------------------
 

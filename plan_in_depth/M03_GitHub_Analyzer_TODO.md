@@ -1,8 +1,8 @@
 # M03 — TODO · GitHub Analyzer & Authorship Forensics
 
-> **Completion: ~92%** — 15 of 18 functional requirements met, 3 partly (`(15 + ½ × 3) ÷ 18`), counted from the spec on 2026-10-22; FR-3.17 measured and met on 2026-12-02 (p95 18.1 s end to end on eight real repos). The analysis pipeline, the HTTP service and the safety gates are built and tested (174 tests). **What is left is not code:** the front-end, a database and object store, and every number that needs real students' repositories.
+> **Completion: ~92%** — 15 of 18 functional requirements met, 3 partly (`(15 + ½ × 3) ÷ 18`), counted from the spec on 2026-10-22; FR-3.17 measured and met on 2026-12-02 (p95 18.1 s end to end on eight real repos). The analysis pipeline, the HTTP service and the safety gates are built and tested (716 tests). **What is left is mostly not code:** finishing the front-end, a database and object store, and every number that needs real students' repositories.
 >
-> _Method: `(met + ½ × partial) ÷ total`, counted from the spec. One measure applied the same way to all nineteen modules so they compare; it counts requirements, not screens or gates. It is generous to this module in one way: FR-3.18 is "met" on the back end only, because there is no screen yet._
+> _Method: `(met + ½ × partial) ÷ total`, counted from the spec. One measure applied the same way to all nineteen modules so they compare; it counts requirements, not screens or gates. It is generous to this module in one way: FR-3.18 is "met" on the back end only, because the screen for it is not confirmed built (see section 1)._
 
 Task list for taking **M3 — GitHub Analyzer & Authorship Forensics** to 100% of [M03_GitHub_Analyzer.md](M03_GitHub_Analyzer.md).
 
@@ -13,7 +13,7 @@ Task list for taking **M3 — GitHub Analyzer & Authorship Forensics** to 100% o
 > code existed. Do not let that happen again.)
 
 - **Repo:** `GitHub_Analyzer`
-- **Tests:** `python -m pytest -q` — 177 passed, 1 skipped (a symlink test that needs Windows permission), about 3 minutes.
+- **Tests:** `python -m pytest -q` — 716 tests collected; CI runs them on every push to `todo` and every pull request. A symlink test is skipped without Windows permission. Locally it takes several minutes.
 
 Legend: ✅ done · 🟡 partly done · ⬜ not started
 
@@ -60,7 +60,7 @@ usually costs more than reimplementing the one idea we actually wanted.
 
 | Gap | Why it matters |
 |---|---|
-| **No front-end** | Spec section 8 lists nine components. None exist. FR-3.18 and FR-3.12 work as API responses only. |
+| **Front-end partly built** | `Frontend/frontend_M03_GitHub_Analyzer` has a repo page, analysis page, diagrams card, PR-review card and coding-profiles pages. Spec section 8 lists nine components; which of them are still missing has not been checked. It has no tests and CI does not build it. |
 | **No database or object store** | Records are in memory and snapshots are on local disk. A restart loses every record. The spec's R2 storage is not wired. |
 | **GitHub sign-in never run against GitHub** | The flow is tested against a stub transport. It needs a registered OAuth app and one real sign-in to be called done. |
 | **No real-data validation** | AC-3.4, 3.6, 3.7, 3.9 need the 30-repo corpus, the 10-repo audit set, and rated sessions. The code records what those need (`service.metrics()`), but nobody has run them. |
@@ -102,7 +102,7 @@ Spec §13. A **[GATE]** is release-blocking; the rest are tracked.
 
 | AC | | Target | State |
 |---|---|---|---|
-| AC-3.1 **[GATE]** | ✅ No authenticity/similarity value reachable from any client | verified by bundle + schema scan in CI | Source scan, payload guard on every route, and the API module cannot import the matcher. There is no front-end bundle yet, so the bundle half applies when one exists |
+| AC-3.1 **[GATE]** | ✅ No authenticity/similarity value reachable from any client | verified by bundle + schema scan in CI | Source scan, payload guard on every route, and the API module cannot import the matcher. The front-end exists but its bundle is not scanned in CI yet, so the bundle half is still open |
 | AC-3.2 **[GATE]** | 🟡 Repo absence or quality never changes a score | design review + Phase-4 cohort check | The design half is pinned by tests. The cohort check needs real data |
 | AC-3.3 **[GATE]** | ✅ Repository code is never executed | sandbox audit | Static scan plus runtime tests. A full sandbox audit by someone else is still worth doing before release |
 | AC-3.4 | ⬜ Decisions extracted for non-trivial repos | ≥5 for 80% of them | Needs the 20 non-trivial repos |
@@ -171,8 +171,8 @@ is not connected.
 
 In this order, because each unlocks the next:
 
-1. **Register a GitHub OAuth app and sign in once for real.** Closes FR-3.1.
+1. **Register a GitHub OAuth app and sign in once for real.** Closes FR-3.1. The callback no longer needs `X-Candidate-Id` (it uses the one-time `state`), `/authorize` returns JSON `{url}` for the front end to navigate to, states expire after 10 minutes and tokens after 8 hours; all tested with a stub, not yet against GitHub.
 2. **Put the service on a database and the object store.** Today a restart loses every record. Closes FR-3.2 and the "Immutable storage" half of EC-3.7.
-3. **Build the front-end** (spec section 8), starting with `RepoPicker`, `UnderstandingCard` and `NoRepoPath`. Then the bundle half of AC-3.1 becomes checkable.
+3. **Finish the front-end** (spec section 8): list which of the nine components are missing, add a CI build and a bundle scan so the bundle half of AC-3.1 is checked.
 4. **Collect the 30 consented repos and the 10-repo audit set.** This is the only way to close AC-3.4, 3.5, 3.6 and to find out whether "half to two-thirds of decisions are worth asking" survives a second rater.
 5. **Smaller items:** zip upload route, `security_events` log, scaffold detection (EC-3.10), PII detection (EC-3.13), notebook decisions.

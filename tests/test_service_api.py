@@ -243,3 +243,54 @@ def test_my_repos_lists_what_each_analysed_repo_shows_to_its_owner_only(stack):
     assert guard.problems(mine.json()) == []
     assert client.get("/v1/repos", headers={"X-Candidate-Id": "someone-else"}).json()["repos"] == []
     assert client.get("/v1/repos").status_code == 401
+
+
+# ---- GitHub sign-in: the browser redirect cannot send X-Candidate-Id -------------------------------------------------
+
+def _oauth_app(clock):
+    from fastapi.testclient import TestClient
+    from gh_analyzer import api, intake
+
+    class Stub(intake.GitHubClient):
+        def exchange_code(self, client_id, client_secret, code):
+            return "tok-" + code
+
+    app = api.create_app(client_id="cid", client_secret="sec", redirect_uri="http://x/cb", client_factory=Stub, clock=clock)
+    return TestClient(app)
+
+
+def test_authorize_returns_url_json_and_callback_needs_no_header():
+    c = _oauth_app(lambda: 0.0)
+    r = c.get("/v1/github/authorize", headers={"X-Candidate-Id": "u1"})
+    assert r.status_code == 200
+    url = r.json()["url"]
+    assert url.startswith("https://github.com/login/oauth/authorize") and "scope" not in url
+    state = url.split("state=")[1].split("&")[0]
+    ok = c.get("/v1/github/callback", params={"code": "abc", "state": state})      # no header, as in a real redirect
+    assert ok.status_code == 200 and ok.json()["connected"] is True
+
+
+def test_callback_state_is_single_use_and_bound_to_the_candidate():
+    c = _oauth_app(lambda: 0.0)
+    state = c.get("/v1/github/authorize", headers={"X-Candidate-Id": "u1"}).json()["url"].split("state=")[1].split("&")[0]
+    assert c.get("/v1/github/callback", params={"code": "a", "state": state}, headers={"X-Candidate-Id": "u2"}).status_code == 400
+    assert c.get("/v1/github/callback", params={"code": "a", "state": state}).status_code == 400       # already used
+
+
+def test_callback_state_expires():
+    now = [0.0]
+    c = _oauth_app(lambda: now[0])
+    state = c.get("/v1/github/authorize", headers={"X-Candidate-Id": "u1"}).json()["url"].split("state=")[1].split("&")[0]
+    now[0] = 601
+    r = c.get("/v1/github/callback", params={"code": "a", "state": state})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "oauth_state"
+
+
+def test_token_is_forgotten_after_its_ttl():
+    now = [0.0]
+    c = _oauth_app(lambda: now[0])
+    state = c.get("/v1/github/authorize", headers={"X-Candidate-Id": "u1"}).json()["url"].split("state=")[1].split("&")[0]
+    c.get("/v1/github/callback", params={"code": "a", "state": state})
+    now[0] = 8 * 3600 + 1
+    r = c.get("/v1/github/repos", headers={"X-Candidate-Id": "u1"})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "not_connected"
