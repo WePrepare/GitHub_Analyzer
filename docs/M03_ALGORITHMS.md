@@ -162,7 +162,7 @@ One rater (the author) judged each decision the pipeline chose: **worth asking**
 
 | Sample | n | Worth asking | Weak | Wrong | Status |
 |---|---|---|---|---|---|
-| Five MNEMOS repositories, **before** any fix | 60 | 32 (53%) | 22 (37%) | 6 (10%) | The first look. Not tuned to |
+| Five WePrepare repositories, **before** any fix | 60 | 32 (53%) | 22 (37%) | 6 (10%) | The first look. Not tuned to |
 | ET_ and Platform_Core, **after** the fixes (Unthinkable is TypeScript and yielded none) | 18 | 12 (67%) | 5 (28%) | 1 (6%) | Fresh repositories, so not tuned to. One more rule was added after this look (log-call arguments), so the 67% is slightly stale |
 
 What the fixes were, each driven by something seen in the first 60: HTTP status codes passed as `status_code=404` (all 6
