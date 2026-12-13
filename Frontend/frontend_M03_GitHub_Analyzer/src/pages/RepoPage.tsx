@@ -7,22 +7,29 @@
  */
 
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { Button, Card, ErrorNote } from "@ai/core";
 
-import { M03Error, knownRepos, useSubmitRepo } from "../api";
+import { M03Error, knownRepos, useConnectGitHub, useGitHubRepos, useSubmitRepo } from "../api";
 
 export function RepoPage() {
   const [target, setTarget] = useState("");
+  const [params] = useSearchParams();
+  const [showRepos, setShowRepos] = useState(params.get("github") === "connected");
+  const [search, setSearch] = useState("");
+  const [submittedSearch, setSubmittedSearch] = useState("");
+  const connect = useConnectGitHub();
+  const repos = useGitHubRepos(showRepos, submittedSearch);
   const submit = useSubmitRepo();
   const navigate = useNavigate();
   const earlier = knownRepos();
 
+  const analyse = (value: string) => submit.mutate(value, { onSuccess: (res) => navigate(`/github/${res.id}`) });
   const go = (event: React.FormEvent) => {
     event.preventDefault();
     if (!target.trim()) return;
-    submit.mutate(target, { onSuccess: (res) => navigate(`/github/${res.id}`) });
+    analyse(target);
   };
 
   const named = submit.error instanceof M03Error ? submit.error.named : null;
@@ -49,6 +56,39 @@ export function RepoPage() {
           {submit.isPending ? "Reading…" : "Analyse"}
         </Button>
       </form>
+
+      <section className="mt-6 space-y-3" aria-label="GitHub repositories">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" disabled={connect.isPending} onClick={() => connect.mutate()}>
+            {connect.isPending ? "Connecting…" : "Connect GitHub"}
+          </Button>
+          {!showRepos && <Button variant="ghost" onClick={() => setShowRepos(true)}>Browse public repositories</Button>}
+        </div>
+        {params.get("github") === "failed" && <ErrorNote message="GitHub connection did not complete. Try again or paste a link." />}
+        {connect.error && <ErrorNote message={connect.error.message} />}
+        {repos.isFetching && <p role="status" className="text-sm text-ink-soft">Loading repositories…</p>}
+        {repos.error && <ErrorNote message={repos.error.message} onRetry={() => void repos.refetch()} />}
+        {repos.data && (
+          <>
+            <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); setSubmittedSearch(search.trim()); }}>
+              <input type="search" aria-label="Search public repositories" placeholder="Search public repositories"
+                className="min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-ink"
+                value={search} onChange={(event) => setSearch(event.target.value)} />
+              <Button type="submit" variant="secondary">Search</Button>
+            </form>
+            {repos.data.repos.length === 0 && <p className="text-sm text-ink-soft">No public repositories found.</p>}
+            <ul className="divide-y divide-line">
+              {repos.data.repos.map((repo) => (
+                <li key={repo.full_name} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="break-all text-sm text-ink">{repo.full_name}{repo.is_fork ? " (fork)" : ""}</span>
+                  <Button size="sm" variant="secondary" disabled={submit.isPending}
+                    aria-label={`Analyse ${repo.full_name}`} onClick={() => analyse(repo.full_name)}>Analyse</Button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
 
       {named && (
         <div className="mt-4">

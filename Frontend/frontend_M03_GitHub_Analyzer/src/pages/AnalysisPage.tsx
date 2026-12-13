@@ -150,6 +150,7 @@ function ReadBack({ view }: { view: RepoView }) {
 
   return (
     <Card title="Did we read this right?">
+      {u.architecture_summary && <p className="mb-3 text-sm text-ink">{u.architecture_summary}</p>}
       <p className="text-sm text-ink">
         This looks like a <strong>{langs}</strong> project
         {u.frameworks.length > 0 && <> using <strong>{u.frameworks.join(", ")}</strong></>}

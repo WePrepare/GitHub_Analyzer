@@ -7,6 +7,8 @@ tree-sitter-go
 # The HTTP service (api.py). The command-line tool does not need these.
 fastapi>=0.110
 uvicorn>=0.29
+# Cloudflare R2 snapshot persistence when GHA_R2_BUCKET is configured.
+boto3>=1.36
 # Tests
 pytest
 httpx

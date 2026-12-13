@@ -152,7 +152,7 @@ def _clone(repo: str, dest: Path, depth: int) -> None:
         raise SnapshotError(f"Could not clone {repo}: {msg[:160]}")
 
 
-def snapshot(target: str, workdir: str | None = None) -> Snapshot:
+def snapshot(target: str, workdir: str | None = None, *, expected_sha: str | None = None) -> Snapshot:
     kind, ref = parse_target(target)
     notes: list[str] = []
     tmp = None
@@ -177,6 +177,12 @@ def snapshot(target: str, workdir: str | None = None) -> Snapshot:
             except subprocess.TimeoutExpired:
                 raise SnapshotError("The clone timed out twice. Try again later or use a smaller repository.")
     try:
+        if expected_sha and kind == "github":
+            if not re.fullmatch(r"[0-9a-fA-F]{40}", expected_sha):
+                raise SnapshotError("GitHub did not return a valid commit SHA.")
+            if git(root, "rev-parse", "HEAD").strip().lower() != expected_sha.lower():
+                git(root, "fetch", "--no-tags", "--depth=1", "origin", expected_sha)
+                git(root, "checkout", "--detach", expected_sha)
         files, size = check_safety(root)
         try:
             sha = git(root, "rev-parse", "HEAD").strip()

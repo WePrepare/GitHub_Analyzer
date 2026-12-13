@@ -52,7 +52,7 @@ usually costs more than reimplementing the one idea we actually wanted.
 | | |
 |---|---|
 | Status | **Built and tested; not yet validated on real student repositories, and no UI.** |
-| Pipeline | snapshot → inventory → contribution (with forks) → decisions (Python by `ast`, JS/TS/Java/Go by tree-sitter) → ranking → questions, plus secrets, reference matching, resume link, explain gate, no-repo round. No model is used anywhere. |
+| Pipeline | snapshot → inventory → contribution (with forks) → decisions (Python by `ast`, JS/TS/Java/Go by tree-sitter) → ranking → questions, plus secrets, reference matching, resume link, explain gate, and the no-repo round. Architecture prose is an optional model step over the static results. |
 | Service | `service.py` keeps a SHA-pinned snapshot per repo until deleted, caches per commit, and ends every failure in the no-repo path. `api.py` serves the spec's section 7 routes. |
 | Branches | The code was split across two branches that did not share history (`feature/m03-updates` had the core modules, `todo` had the tests and later modules). They are combined on `m03-complete`. |
 
@@ -61,7 +61,7 @@ usually costs more than reimplementing the one idea we actually wanted.
 | Gap | Why it matters |
 |---|---|
 | **Front-end partly built** | `Frontend/frontend_M03_GitHub_Analyzer` has a repo page, analysis page, diagrams card, PR-review card and coding-profiles pages. Spec section 8 lists nine components; which of them are still missing has not been checked. It has no tests and CI does not build it. |
-| **No database or object store** | Records are in memory and snapshots are on local disk. A restart loses every record. The spec's R2 storage is not wired. |
+| **Storage deployment** | SQLite now retains analysis records and configured R2 receives create-only, redacted snapshots. Verify upload and deletion against the deployed private bucket. |
 | **GitHub sign-in never run against GitHub** | The flow is tested against a stub transport. It needs a registered OAuth app and one real sign-in to be called done. |
 | **No real-data validation** | AC-3.4, 3.6, 3.7, 3.9 need the 30-repo corpus, the 10-repo audit set, and rated sessions. The code records what those need (`service.metrics()`), but nobody has run them. |
 | **Zip upload for private repos** | EC-3.6 names the path and the API offers it (`upload_zip`), but no upload route exists. |
@@ -75,15 +75,15 @@ Spec §4. This is the authoritative list.
 
 | FR | | Priority | Where / what is left |
 |---|---|---|---|
-| FR-3.1 | 🟡 Connect via GitHub OAuth (read-only, public repos) or accept a public URL | P0 | `intake.py`, `api.py`. URL path is real (it clones). OAuth asks for no scope and is tested against a stub only |
-| FR-3.2 | 🟡 Snapshot the repo at a pinned SHA into immutable storage | P0 | `snapshot.py`, `service.py`. Pinned and kept until deleted. "Immutable storage" is a local folder, not R2 |
+| FR-3.1 | 🟡 Connect via GitHub OAuth (read-only, public repos) or accept a public URL | P0 | The repository picker now starts OAuth and resumes after the callback. Verify live with a registered OAuth App. |
+| FR-3.2 | 🟡 Snapshot the repo at a pinned SHA into immutable storage | P0 | A configured R2 bucket receives a create-only redacted archive pinned to the SHA. SQLite retains its ownership and deletion key. Verify against deployed R2. |
 | FR-3.3 | ✅ Never execute repository code, at any stage | P0 | Static scan in CI (`test_AC_3_3_*`) plus runtime tests: only `git` is ever run |
 | FR-3.4 | ✅ Compute LOC excluding vendored, generated, and binary files | P0 | `inventory.py` |
 | FR-3.5 | ✅ Detect language/framework/dependency stack | P0 | `inventory.py` |
 | FR-3.6 | ✅ Resolve committer identity to the student, with a confirmation step | P0 | `identity.py`; no share exists until the student confirms; a typo is refused, not read as 0% |
 | FR-3.7 | ✅ Compute contribution share as a range with a stated method | P0 | `contribution.py` |
 | FR-3.8 | ✅ Detect fork/upstream and analyse only the student's diff | P1 | `forks.py` |
-| FR-3.9 | 🟡 Extract an architecture summary and a module graph | P0 | Module graph and a deterministic file map: yes. The model-written paragraph: deliberately not built (no model) |
+| FR-3.9 | 🟡 Extract an architecture summary and a module graph | P0 | The read-back includes a model-written paragraph from bounded static facts when configured. The existing file map and graph work if the model is unavailable. Verify with the deployed model. |
 | FR-3.10 | ✅ Extract ≥5 interrogable decisions for a non-trivial repo | P0 | Fewer than five is topped up with resume and design questions, never shortened. The 80% target (AC-3.4) is unmeasured |
 | FR-3.11 | ✅ Generate a code-grounded question per decision with a file:line citation | P0 | `questions.py`; a citation that does not resolve drops the decision |
 | FR-3.12 | ✅ Run the "explain your own code" gate on a function from a high-contribution file | P1 | `explain_gate.py`. Coaching only, as the spec's decision 4 says. Offered only for a function that blame says is mostly the student's |
