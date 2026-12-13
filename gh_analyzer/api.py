@@ -17,12 +17,12 @@ import time
 from typing import Iterator
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import coding_profiles, guard, identity, intake, snapshot
 from .coding_profiles import CodingProfiles
-from .service import AnalyzerService, NotFound, Record
+from .service import AnalyzerService, NotFound, Record, StorageUnavailable
 
 
 class NewRepo(BaseModel):
@@ -78,13 +78,13 @@ _STATUS = {"private_or_missing": 404, "rate_limited": 503, "unreachable": 502, "
 def create_app(service: AnalyzerService | None = None, client_id: str | None = None, client_secret: str | None = None,
                redirect_uri: str | None = None, client_factory=intake.GitHubClient,
                profiles: CodingProfiles | None = None, clock=time.monotonic) -> FastAPI:
-    svc = service or AnalyzerService(os.environ.get("GHA_STORAGE", "gha_storage"))
+    svc = service or AnalyzerService.configured()
     book = profiles or CodingProfiles()
     client_id = client_id or os.environ.get("GITHUB_CLIENT_ID")
     client_secret = client_secret or os.environ.get("GITHUB_CLIENT_SECRET")
     redirect_uri = redirect_uri or os.environ.get("GITHUB_REDIRECT_URI")
     app = FastAPI(title="M03 GitHub Analyzer", docs_url=None, redoc_url=None)
-    states: dict[str, tuple[str, float]] = {}   # oauth state -> (candidate, issued at); expires after STATE_TTL_S
+    states: dict[str, tuple[str, float, bool]] = {}   # candidate, issued at, browser return
     token_book: dict[str, tuple[str, float]] = {}  # candidate -> (token, issued at); memory only: not persisted, not logged
 
     class _Tokens:
@@ -113,7 +113,7 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
 
     def purge_states() -> None:
         now = clock()
-        for k in [k for k, (_, t) in states.items() if now - t > STATE_TTL_S]:
+        for k in [k for k, (_, t, _) in states.items() if now - t > STATE_TTL_S]:
             states.pop(k, None)
 
     def who(x_candidate_id: str | None) -> str:
@@ -157,21 +157,21 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
     # ---- GitHub connection ------------------------------------------------------------------------------------
 
     @app.get("/v1/github/authorize")
-    def authorize(x_candidate_id: str | None = Header(None)):
+    def authorize(x_candidate_id: str | None = Header(None), browser: bool = False):
         candidate = who(x_candidate_id)
-        if not (client_id and redirect_uri):
+        if not (client_id and client_secret and redirect_uri):
             return _err(503, "oauth_not_configured", "Connecting to GitHub is not set up here. Paste a link to your repository instead.", ["paste_link"])
         purge_states()
         if len(states) >= MAX_PENDING_STATES:
             return _err(429, "oauth_busy", "Too many sign-ins are waiting. Try again in a few minutes, or paste a link to your repository.", ["paste_link"])
         state = intake.new_state()
-        states[state] = (candidate, clock())
+        states[state] = (candidate, clock(), browser)
         # JSON, not a redirect: the front end calls this with X-Candidate-Id (a browser navigation cannot send that header)
         # and then moves the browser to `url` itself.
         return _ok({"url": intake.authorize_url(client_id, redirect_uri, state)})
 
     @app.get("/v1/github/callback")
-    def callback(code: str, state: str, x_candidate_id: str | None = Header(None)):
+    def callback(state: str, code: str | None = None, x_candidate_id: str | None = Header(None)):
         # GitHub sends the browser back here, and a redirect cannot carry X-Candidate-Id, so the one-time `state`
         # (issued to a known candidate by /authorize) identifies them. If a header is present it must agree.
         purge_states()
@@ -179,8 +179,16 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
         candidate = issued[0] if issued else None
         if candidate is None or (x_candidate_id and x_candidate_id != candidate) or not (client_id and client_secret):
             return _err(400, "oauth_state", "That sign-in link has expired. Start again, or paste a link to your repository.", ["connect", "paste_link"])
-        c = client_factory(None)
-        tokens[candidate] = c.exchange_code(client_id, client_secret, code)
+        try:
+            if not code:
+                raise intake.IntakeError("GitHub connection was cancelled.", "oauth_failed", ["paste_link"])
+            tokens[candidate] = client_factory(None).exchange_code(client_id, client_secret, code)
+        except intake.IntakeError:
+            if issued[2]:
+                return RedirectResponse("/github?github=failed", status_code=303)
+            raise
+        if issued[2]:
+            return RedirectResponse("/github?github=connected", status_code=303)
         return _ok({"connected": True})
 
     @app.get("/v1/github/repos")
@@ -317,6 +325,9 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
 
     @app.delete("/v1/repos/{repo_id}", status_code=204)
     def delete_repo(repo_id: str, x_candidate_id: str | None = Header(None)):
-        svc.delete(mine(repo_id, who(x_candidate_id)))
+        try:
+            svc.delete(mine(repo_id, who(x_candidate_id)))
+        except StorageUnavailable as exc:
+            return _err(503, "storage_unavailable", str(exc), ["retry"])
 
     return app

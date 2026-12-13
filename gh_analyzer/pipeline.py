@@ -44,7 +44,7 @@ def _secret_scan_paths(root: Path, analysed: list[str]) -> list[str]:
 
 
 def understanding(inv: inventory.Inventory) -> dict:
-    """The deterministic 'what I understood' card: a file map, not prose. (The plan's model-written paragraph is not built.)"""
+    """The static facts underlying the architecture read-back."""
     top: dict[str, int] = {}
     entries = []
     for rel in inv.analysed:

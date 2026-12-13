@@ -59,6 +59,7 @@ export interface Inventory {
 }
 
 export interface Understanding {
+  architecture_summary?: string;
   languages: Record<string, number>;
   frameworks: string[];
   entry_points: string[];

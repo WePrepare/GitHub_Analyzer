@@ -130,9 +130,13 @@ pip install -r requirements.txt
 uvicorn --factory gh_analyzer.api:create_app
 ```
 
-Every request carries `X-Candidate-Id`, except `GET /v1/github/callback`, which GitHub's redirect reaches without it and which identifies the student by the one-time `state` instead. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `GITHUB_REDIRECT_URI` to turn on "Connect GitHub"; without them students paste a link.
+Every request carries `X-Candidate-Id`, except `GET /v1/github/callback`, which uses the one-time `state`. To enable **Connect GitHub**, register an OAuth App and set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_REDIRECT_URI` on the backend. The callback URL must use the browser-facing origin and the path `/v1/github/callback`, for example `http://127.0.0.1:5203/v1/github/callback` for standalone development. The connection asks for public access and returns the student to the repository picker.
 
-"Connect GitHub": the front end calls `GET /v1/github/authorize` (with the header), gets `{"url": ...}` back and sends the browser there. A browser navigation cannot add a header, so this is JSON, not a redirect. The `state` is single use and expires after 10 minutes; a stored GitHub token is forgotten after 8 hours, or as soon as GitHub rejects it, and the student connects again. Both live in memory only. Storage is `$GHA_STORAGE` (default `./gha_storage`).
+OAuth state and tokens live in memory, so the authorization and callback requests need to reach the same backend instance. State expires after 10 minutes, and tokens expire after 8 hours or when GitHub rejects them. Pasting a public repository URL remains available.
+
+Use a persistent backend volume for `GHA_STORAGE` (default `./gha_storage`). Its SQLite database retains analysis records across service restarts. Configure a private Cloudflare R2 bucket using `GHA_R2_BUCKET`, `GHA_R2_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. Each GitHub snapshot is uploaded with a create-only write under `derived_features/`, keyed by analysis ID and commit SHA. The archive has a redacted text tree and excludes binaries, secret files, and Git history. The local checkout supplies Git history for reanalysis. Student deletion removes the R2 object and the local record.
+
+Set `GHA_SUMMARY_API_KEY` to enable the model-written architecture paragraph. `LLM_BASE_URL` and `LLM_MODEL` select the provider and model. Only bounded structural facts, module names, and dependency edges are sent. The deterministic file map and module graph remain available when the provider is unconfigured or unavailable.
 
 Every number and where it came from: [docs/M03_ALGORITHMS.md](docs/M03_ALGORITHMS.md)
 
@@ -144,7 +148,7 @@ Every number and where it came from: [docs/M03_ALGORITHMS.md](docs/M03_ALGORITHM
 |---|---|
 | **Built** | Everything above, with 716 tests collected, run in CI on every push to `todo` and every pull request (see the TODO for status per requirement) |
 | **Not validated** | No number has been checked against human judgement. One rater (the author) judged the Python detectors: about half to two-thirds of the decisions chosen are worth asking, and 6–10% are wrong. The tree-sitter detectors, fork detection and reference matching are unmeasured |
-| **Not built** | The front-end components (spec section 8), a database and object store (the service keeps records in memory and snapshots on local disk), the model-written summary (deliberate: no model is used), scaffold detection, decisions inside notebooks, someone else's personal data in a repo (EC-3.13). GitHub sign-in is tested against a stub, not against GitHub itself |
+| **Outstanding** | Live verification with a registered OAuth App, private R2 bucket and configured model. Scaffold detection, decisions inside notebooks, and someone else's personal data in a repo (EC-3.13) remain open. |
 | **Known limits** | Other languages (and the four above without the grammars) get a short list of regex checks, and the output says so. One test is skipped on Windows because it needs symlink permission |
 
 > Reference matching ships **without a corpus**, so it does nothing until you build one:

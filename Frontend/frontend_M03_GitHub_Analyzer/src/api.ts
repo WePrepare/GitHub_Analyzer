@@ -103,6 +103,24 @@ export function useSubmitRepo() {
   });
 }
 
+export function useConnectGitHub() {
+  return useMutation({
+    mutationFn: () => call<{ url: string }>("/v1/github/authorize?browser=true"),
+    onSuccess: ({ url }) => window.location.assign(url),
+  });
+}
+
+export function useGitHubRepos(enabled: boolean, search: string) {
+  return useQuery({
+    queryKey: ["m03", "github", candidate(), search],
+    queryFn: () => call<{ repos: { full_name: string; is_fork: boolean }[] }>(
+      `/v1/github/repos${search ? `?q=${encodeURIComponent(search)}` : ""}`,
+    ),
+    enabled,
+    retry: false,
+  });
+}
+
 /** Polls while the analysis is still running, then stops. */
 export function useRepo(id: string | undefined) {
   return useQuery({

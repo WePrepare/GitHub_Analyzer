@@ -270,6 +270,14 @@ def test_authorize_returns_url_json_and_callback_needs_no_header():
     assert ok.status_code == 200 and ok.json()["connected"] is True
 
 
+def test_browser_oauth_returns_to_the_picker_without_forwarding_the_code():
+    c = _oauth_app(lambda: 0.0)
+    url = c.get("/v1/github/authorize?browser=true", headers={"X-Candidate-Id": "u1"}).json()["url"]
+    state = url.split("state=")[1].split("&")[0]
+    response = c.get("/v1/github/callback", params={"code": "abc", "state": state}, follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/github?github=connected"
+
+
 def test_callback_state_is_single_use_and_bound_to_the_candidate():
     c = _oauth_app(lambda: 0.0)
     state = c.get("/v1/github/authorize", headers={"X-Candidate-Id": "u1"}).json()["url"].split("state=")[1].split("&")[0]

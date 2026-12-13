@@ -119,7 +119,7 @@ def _failed() -> dict:
 def create_app(service: AnalyzerService | None = None,
                agent_client_factory: Callable[[], object] | None = None, **kw) -> FastAPI:
     """The core app (gh_analyzer.api.create_app, unchanged) with the PR agent routes added."""
-    svc = service or AnalyzerService(os.environ.get("GHA_STORAGE", "gha_storage"))
+    svc = service or AnalyzerService.configured()
     app = api.create_app(service=svc, **kw)
     make_client = agent_client_factory or OpenAICompatClient
     book = PRJobs()

@@ -12,21 +12,31 @@ It has no web framework in it. api.py is a thin shell over this class.
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
+import sqlite3
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from contextlib import closing
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import contribution, explain_gate, identity, intake, inventory, no_repo, pipeline, snapshot
+from . import architecture, contribution, explain_gate, identity, intake, inventory, no_repo, pipeline, snapshot
+from .model_client import ChatClient, OpenAICompatClient
+from .object_storage import SnapshotStore
 
 MAX_CORRECTION_CHARS = 2000
 FALLBACK_MESSAGE = "I could not read this repository, so we will do a project round instead. It is just as useful."
 
 
 class NotFound(KeyError):
+    pass
+
+
+class StorageUnavailable(RuntimeError):
     pass
 
 
@@ -43,6 +53,7 @@ class Record:
     events: list[dict] = field(default_factory=list)
     snap: snapshot.Snapshot | None = None
     storage_uri: str | None = None
+    object_key: str | None = None
     cached: bool = False
     candidates: list[dict] = field(default_factory=list)
     identities: list[str] = field(default_factory=list)
@@ -56,18 +67,53 @@ class Record:
 
 
 class AnalyzerService:
+    @classmethod
+    def configured(cls) -> AnalyzerService:
+        key = os.environ.get("GHA_SUMMARY_API_KEY", "").strip()
+        return cls(
+            os.environ.get("GHA_STORAGE", "gha_storage"), objects=SnapshotStore.configured(),
+            summary_client=OpenAICompatClient(api_key=key, timeout=12, max_attempts=1) if key else None,
+        )
+
     def __init__(self, storage_dir: str | Path, client: intake.GitHubClient | None = None, workers: int = 2, sync: bool = False,
-                 reference_corpus: str | None = None, snapshotter=snapshot.snapshot):
+                 reference_corpus: str | None = None, snapshotter=None,
+                 objects: SnapshotStore | None = None, summary_client: ChatClient | None = None):
         self.storage = Path(storage_dir)
         self.storage.mkdir(parents=True, exist_ok=True)
         self.client = client
         self.reference_corpus = reference_corpus
         self._snapshotter = snapshotter
+        self._objects = objects
+        self._summary_client = summary_client
         self._records: dict[str, Record] = {}
         self._cache: dict[tuple[str, str, str], str] = {}
         self._lock = threading.RLock()
         self._pool = None if sync else ThreadPoolExecutor(max_workers=workers)
         self.analyses_run = 0          # for the cache test and for a metric
+        self._manifest_db = self.storage / "records.sqlite3"
+        with closing(sqlite3.connect(self._manifest_db)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+            manifests = db.execute("SELECT id, payload FROM records").fetchall()
+        for record_id, payload in manifests:
+            try:
+                data = json.loads(payload)
+                saved = data.pop("snap", None)
+                rec = Record(**data)
+                if rec.id != record_id:
+                    continue
+                if saved and Path(saved["root"]).is_dir():
+                    rec.snap = snapshot.Snapshot(**{**saved, "root": Path(saved["root"])})
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+            self._records[rec.id] = rec
+            if rec.pinned_sha and rec.status == "ready":
+                self._cache[(rec.candidate_id, rec.repo, rec.pinned_sha)] = rec.id
+
+    def _save(self, rec: Record) -> None:
+        if self._records.get(rec.id) is not rec:
+            return
+        with closing(sqlite3.connect(self._manifest_db)) as db, db:
+            db.execute("INSERT OR REPLACE INTO records VALUES (?, ?)", (rec.id, json.dumps(asdict(rec), default=str)))
 
     # ---- lookup -----------------------------------------------------------------------------------------------
 
@@ -113,7 +159,11 @@ class AnalyzerService:
         self._event(rec, "started")
         workdir = self.storage / rec.id
         try:
-            snap = self._snapshotter(rec.target, str(workdir))
+            snap = (self._snapshotter(rec.target, str(workdir)) if self._snapshotter else
+                    snapshot.snapshot(rec.target, str(workdir), expected_sha=rec.pinned_sha))
+            if rec.pinned_sha and rec.pinned_sha.lower() != snap.sha.lower():
+                snap.cleanup()
+                raise snapshot.SnapshotError("The repository changed before its requested commit could be read.")
         except snapshot.EmptyRepo as exc:
             self._finish_empty(rec, str(exc))
             return
@@ -124,6 +174,9 @@ class AnalyzerService:
             self._finish_failed(rec, FALLBACK_MESSAGE, code="unexpected", detail=repr(exc))
             return
         with self._lock:
+            if rec.id not in self._records:
+                snap.cleanup()
+                return
             rec.snap, rec.storage_uri, rec.pinned_sha = snap, str(snap.root), snap.sha
         self._event(rec, "snapshot_done", sha=snap.sha[:12])
         try:
@@ -133,18 +186,33 @@ class AnalyzerService:
         except Exception as exc:
             self._finish_failed(rec, FALLBACK_MESSAGE, code="unexpected", detail=repr(exc))
             return
+        if self._summary_client:
+            facts = result["student"]["understanding"]
+            summary = architecture.summarize(self._summary_client, facts, result["student"]["diagrams"]["graph"])
+            if summary:
+                facts["architecture_summary"] = summary
         with self._lock:
+            if rec.id not in self._records:
+                return
+            if self._objects and snap.source == "github":
+                try:
+                    rec.object_key = self._objects.put(rec.id, snap)
+                except Exception:
+                    result["student"]["notes"].append("I could read this commit, but could not save its object-store snapshot.")
             self.analyses_run += 1
             rec.result = result
             rec.candidates = list(result["student"]["contribution"].get("identity_candidates", []))
             rec.status = "ready"
             self._cache[(rec.candidate_id, rec.repo, snap.sha)] = rec.id
-        self._event(rec, "ready")
+            self._event(rec, "ready")
+            self._save(rec)
 
     def _finish_empty(self, rec: Record, message: str) -> None:
         with self._lock:
             rec.result, rec.status = pipeline.empty_result(message), "empty"
-        self._event(rec, "empty")
+            if rec.id in self._records:
+                self._event(rec, "empty")
+                self._save(rec)
 
     def _finish_failed(self, rec: Record, message: str, code: str, offer: list[str] | None = None, detail: str | None = None) -> None:
         with self._lock:
@@ -220,14 +288,20 @@ class AnalyzerService:
                                            progress=lambda stage: self._event(rec, f"reanalysis:{stage}"),
                                            cache_dir=self.storage / ".context_cache")
         with self._lock:
+            previous = (rec.result or {}).get("student", {}).get("understanding", {}).get("architecture_summary")
+            if previous:
+                result["student"]["understanding"]["architecture_summary"] = previous
             rec.identities, rec.result = confirmed, result
             rec.gate_sessions.clear()
+            self._save(rec)
         return rec
 
     def confirm_understanding(self, rec: Record, corrected_summary: str | None = None) -> dict:
         """AC-3.7: record whether the read-back was accepted as it stood. A correction is the student's own text and is kept as typed."""
         text = (corrected_summary or "").strip()[:MAX_CORRECTION_CHARS] or None
-        rec.understanding = {"confirmed": True, "accepted_without_correction": text is None, "correction": text}
+        with self._lock:
+            rec.understanding = {"confirmed": True, "accepted_without_correction": text is None, "correction": text}
+            self._save(rec)
         return rec.understanding
 
     # ---- explain gate -----------------------------------------------------------------------------------------
@@ -255,6 +329,15 @@ class AnalyzerService:
 
     def delete(self, rec: Record) -> None:
         with self._lock:
+            if rec.object_key:
+                if not self._objects:
+                    raise StorageUnavailable("Object storage is unavailable. Try deleting again shortly.")
+                try:
+                    self._objects.delete(rec.object_key)
+                except Exception:
+                    raise StorageUnavailable("Object storage is unavailable. Try deleting again shortly.") from None
+            with closing(sqlite3.connect(self._manifest_db)) as db, db:
+                db.execute("DELETE FROM records WHERE id = ?", (rec.id,))
             self._records.pop(rec.id, None)
             for k in [k for k, v in self._cache.items() if v == rec.id]:
                 del self._cache[k]
