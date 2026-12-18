@@ -16,11 +16,12 @@ import os
 import time
 from typing import Iterator
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import coding_profiles, guard, identity, intake, snapshot
+from .auth import caller, install_from_env
 from .coding_profiles import CodingProfiles
 from .service import AnalyzerService, NotFound, Record, StorageUnavailable
 
@@ -83,6 +84,10 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
     client_id = client_id or os.environ.get("GITHUB_CLIENT_ID")
     client_secret = client_secret or os.environ.get("GITHUB_CLIENT_SECRET")
     redirect_uri = redirect_uri or os.environ.get("GITHUB_REDIRECT_URI")
+    # With IDENTITY_SECRET set (the shell's), only the shell's signed X-Identity names a person;
+    # X-Candidate-Id no longer does (FINDINGS B2). A deployment sets AI_REQUIRE_SIGNED_IDENTITY=1
+    # so a missing secret stops the boot, here, loudly.
+    install_from_env()
     app = FastAPI(title="M03 GitHub Analyzer", docs_url=None, redoc_url=None)
     states: dict[str, tuple[str, float, bool]] = {}   # candidate, issued at, browser return
     token_book: dict[str, tuple[str, float]] = {}  # candidate -> (token, issued at); memory only: not persisted, not logged
@@ -157,7 +162,7 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
     # ---- GitHub connection ------------------------------------------------------------------------------------
 
     @app.get("/v1/github/authorize")
-    def authorize(x_candidate_id: str | None = Header(None), browser: bool = False):
+    def authorize(x_candidate_id: str | None = Depends(caller), browser: bool = False):
         candidate = who(x_candidate_id)
         if not (client_id and client_secret and redirect_uri):
             return _err(503, "oauth_not_configured", "Connecting to GitHub is not set up here. Paste a link to your repository instead.", ["paste_link"])
@@ -171,7 +176,7 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
         return _ok({"url": intake.authorize_url(client_id, redirect_uri, state)})
 
     @app.get("/v1/github/callback")
-    def callback(state: str, code: str | None = None, x_candidate_id: str | None = Header(None)):
+    def callback(state: str, code: str | None = None, x_candidate_id: str | None = Depends(caller)):
         # GitHub sends the browser back here, and a redirect cannot carry X-Candidate-Id, so the one-time `state`
         # (issued to a known candidate by /authorize) identifies them. If a header is present it must agree.
         purge_states()
@@ -192,7 +197,7 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
         return _ok({"connected": True})
 
     @app.get("/v1/github/repos")
-    def repos(x_candidate_id: str | None = Header(None), q: str | None = None, resume_title: list[str] = Query(default=[])):
+    def repos(x_candidate_id: str | None = Depends(caller), q: str | None = None, resume_title: list[str] = Query(default=[])):
         candidate = who(x_candidate_id)
         if candidate not in tokens:
             return _err(401, "not_connected", "Connect GitHub, or paste a link to your repository.", ["connect", "paste_link"])
@@ -207,7 +212,7 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
     # ---- repositories -----------------------------------------------------------------------------------------
 
     @app.post("/v1/repos")
-    def create_repo(body: NewRepo, x_candidate_id: str | None = Header(None)):
+    def create_repo(body: NewRepo, x_candidate_id: str | None = Depends(caller)):
         candidate = who(x_candidate_id)
         target = body.url or body.repo_id
         if not target:
@@ -217,17 +222,17 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
         return _ok({"id": rec.id, "status": rec.status, "cached": rec.cached}, 202)
 
     @app.get("/v1/repos")
-    def my_repos(x_candidate_id: str | None = Header(None)):
+    def my_repos(x_candidate_id: str | None = Depends(caller)):
         """The student's own analysed repositories and what each shows — what Follow Your Goal (M22) reads to say which
         of a goal's technologies no project of theirs uses yet. Declared before `/v1/repos/{repo_id}`."""
         return _ok({"repos": svc.mine(who(x_candidate_id))})
 
     @app.get("/v1/repos/{repo_id}")
-    def get_repo(repo_id: str, x_candidate_id: str | None = Header(None)):
+    def get_repo(repo_id: str, x_candidate_id: str | None = Depends(caller)):
         return _ok(svc.student_view(mine(repo_id, who(x_candidate_id))))
 
     @app.get("/v1/repos/{repo_id}/stream")
-    def stream(repo_id: str, x_candidate_id: str | None = Header(None)):
+    def stream(repo_id: str, x_candidate_id: str | None = Depends(caller)):
         rec = mine(repo_id, who(x_candidate_id))
 
         def events() -> Iterator[str]:
@@ -247,36 +252,36 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
         return StreamingResponse(events(), media_type="text/event-stream")
 
     @app.get("/v1/repos/{repo_id}/identities")
-    def identity_options(repo_id: str, x_candidate_id: str | None = Header(None)):
+    def identity_options(repo_id: str, x_candidate_id: str | None = Depends(caller)):
         return _ok(svc.identity_options(mine(repo_id, who(x_candidate_id))))
 
     @app.post("/v1/repos/{repo_id}/identities/confirm")
-    def confirm_identities(repo_id: str, body: Identities, x_candidate_id: str | None = Header(None)):
+    def confirm_identities(repo_id: str, body: Identities, x_candidate_id: str | None = Depends(caller)):
         rec = svc.confirm_identities(mine(repo_id, who(x_candidate_id)), body.emails)
         return _ok(svc.student_view(rec))
 
     @app.post("/v1/repos/{repo_id}/understanding/confirm")
-    def confirm_understanding(repo_id: str, body: Understanding, x_candidate_id: str | None = Header(None)):
+    def confirm_understanding(repo_id: str, body: Understanding, x_candidate_id: str | None = Depends(caller)):
         return _ok(svc.confirm_understanding(mine(repo_id, who(x_candidate_id)), body.corrected_summary))
 
     @app.get("/v1/repos/{repo_id}/decisions")
-    def decisions(repo_id: str, x_candidate_id: str | None = Header(None)):
+    def decisions(repo_id: str, x_candidate_id: str | None = Depends(caller)):
         return _ok({"decisions": svc.decisions(mine(repo_id, who(x_candidate_id)))})
 
     @app.get("/v1/repos/{repo_id}/diagrams")
-    def diagrams(repo_id: str, x_candidate_id: str | None = Header(None)):
+    def diagrams(repo_id: str, x_candidate_id: str | None = Depends(caller)):
         return _ok({"diagrams": svc.diagrams(mine(repo_id, who(x_candidate_id)))})
 
     @app.get("/v1/repos/{repo_id}/questions")
-    def questions(repo_id: str, depth: int | None = Query(None, ge=0, le=3), x_candidate_id: str | None = Header(None)):
+    def questions(repo_id: str, depth: int | None = Query(None, ge=0, le=3), x_candidate_id: str | None = Depends(caller)):
         return _ok({"questions": svc.questions(mine(repo_id, who(x_candidate_id)), depth)})
 
     @app.post("/v1/repos/{repo_id}/explain-gate")
-    def explain_gate_(repo_id: str, x_candidate_id: str | None = Header(None)):
+    def explain_gate_(repo_id: str, x_candidate_id: str | None = Depends(caller)):
         return _ok(svc.explain_gate(mine(repo_id, who(x_candidate_id))), 201)
 
     @app.post("/v1/repos/{repo_id}/explain-gate/rating")
-    def rate_gate(repo_id: str, body: GateRating, x_candidate_id: str | None = Header(None)):
+    def rate_gate(repo_id: str, body: GateRating, x_candidate_id: str | None = Depends(caller)):
         try:
             svc.rate_gate(mine(repo_id, who(x_candidate_id)), body.session_id, body.useful)
         except NotFound:
@@ -284,47 +289,47 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
         return _ok({"ok": True})
 
     @app.get("/v1/repos/{repo_id}/security-notices")
-    def security_notices(repo_id: str, x_candidate_id: str | None = Header(None)):
+    def security_notices(repo_id: str, x_candidate_id: str | None = Depends(caller)):
         # private, self-only: the same ownership check as every route, and the only route that returns the private half
         return _ok({"notices": svc.security_notices(mine(repo_id, who(x_candidate_id)))})
 
     # ---- coding profiles (Codeforces, LeetCode, CodeChef, HackerRank) -----------------------------------------------------------
 
     @app.put("/v1/coding-profiles")
-    def link_profiles(body: Handles, x_candidate_id: str | None = Header(None)):
+    def link_profiles(body: Handles, x_candidate_id: str | None = Depends(caller)):
         """Link or change handles. Reading happens on /refresh, so this answers at once with the codes to prove ownership."""
         return _ok(book.link(who(x_candidate_id), body.model_dump(exclude_none=True)))
 
     @app.get("/v1/coding-profiles")
-    def get_profiles(x_candidate_id: str | None = Header(None)):
+    def get_profiles(x_candidate_id: str | None = Depends(caller)):
         return _ok(book.view(who(x_candidate_id)))
 
     @app.post("/v1/coding-profiles/refresh")
-    def refresh_profiles(x_candidate_id: str | None = Header(None)):
+    def refresh_profiles(x_candidate_id: str | None = Depends(caller)):
         return _ok(book.refresh(who(x_candidate_id), force=True))
 
     @app.post("/v1/coding-profiles/verify")
-    def verify_profiles(x_candidate_id: str | None = Header(None)):
+    def verify_profiles(x_candidate_id: str | None = Depends(caller)):
         return _ok(book.verify(who(x_candidate_id)))
 
     @app.get("/v1/coding-profiles/insights")
-    def profile_insights(x_candidate_id: str | None = Header(None)):
+    def profile_insights(x_candidate_id: str | None = Depends(caller)):
         candidate = who(x_candidate_id)
         book.refresh(candidate)                       # a no-op while the last read is still fresh
         return _ok({"insights": book.insights(candidate)})
 
     @app.get("/v1/coding-profiles/questions")
-    def profile_questions(x_candidate_id: str | None = Header(None)):
+    def profile_questions(x_candidate_id: str | None = Depends(caller)):
         candidate = who(x_candidate_id)
         book.refresh(candidate)                       # a no-op while the last read is still fresh
         return _ok({"questions": book.questions(candidate)})
 
     @app.delete("/v1/coding-profiles", status_code=204)
-    def delete_profiles(x_candidate_id: str | None = Header(None)):
+    def delete_profiles(x_candidate_id: str | None = Depends(caller)):
         book.delete(who(x_candidate_id))
 
     @app.delete("/v1/repos/{repo_id}", status_code=204)
-    def delete_repo(repo_id: str, x_candidate_id: str | None = Header(None)):
+    def delete_repo(repo_id: str, x_candidate_id: str | None = Depends(caller)):
         try:
             svc.delete(mine(repo_id, who(x_candidate_id)))
         except StorageUnavailable as exc:

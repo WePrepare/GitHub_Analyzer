@@ -29,10 +29,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 from . import api
+from .auth import caller
 from .agents.__main__ import _context, _fetch_refs
 from .agents.gitread import valid_ref
 from .agents.llm import OpenAICompatClient
@@ -174,13 +175,13 @@ def create_app(service: AnalyzerService | None = None,
     # Under `github`, not `agents`: the site shell routes /v1/<first noun> to one module and `agents` is M06's.
     # `pr-helper` is not one of api.py's /v1/github/{authorize,callback,repos}, and none of those take a parameter.
     @app.get("/v1/github/pr-helper/status")
-    def agents_status(x_candidate_id: str | None = Header(None)):
+    def agents_status(x_candidate_id: str | None = Depends(caller)):
         who(x_candidate_id)
         ready = _configured()
         return api._ok({"pr": {"available": ready, "reason": None if ready else UNAVAILABLE_REASON}})
 
     @app.post("/v1/repos/{repo_id}/agents/pr")
-    def start_pr_review(repo_id: str, body: PRReview, x_candidate_id: str | None = Header(None)):
+    def start_pr_review(repo_id: str, body: PRReview, x_candidate_id: str | None = Depends(caller)):
         candidate = who(x_candidate_id)
         rec = mine(repo_id, candidate)
         if not _configured():
@@ -203,7 +204,7 @@ def create_app(service: AnalyzerService | None = None,
         return api._ok({"job_id": job.id, "status": "running"}, 202)
 
     @app.get("/v1/repos/{repo_id}/agents/pr/{job_id}")
-    def get_pr_review(repo_id: str, job_id: str, x_candidate_id: str | None = Header(None)):
+    def get_pr_review(repo_id: str, job_id: str, x_candidate_id: str | None = Depends(caller)):
         candidate = who(x_candidate_id)
         rec = mine(repo_id, candidate)
         with book.lock:
