@@ -14,6 +14,18 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Platform_Core is private, and a run's own token reads only this repo. A read-only token
+      # (Contents: read; this repo's WEPREPARE_READ_TOKEN secret) lets pip fetch it with git.
+      - name: Read the platform's private repos
+        env:
+          READ_TOKEN: ${{ secrets.WEPREPARE_READ_TOKEN }}
+        run: |
+          if [ -z "$READ_TOKEN" ]; then echo "::error::Add the WEPREPARE_READ_TOKEN secret to this repo (Settings > Secrets and variables > Actions); it needs read access to WePrepare/Platform_Core"; exit 1; fi
+          for from in "https://github.com/" "ssh://git@github.com/" "git@github.com:"; do
+            git config --global --add url."https://x-access-token:${READ_TOKEN}@github.com/".insteadOf "$from"
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
