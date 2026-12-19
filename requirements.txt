@@ -9,7 +9,7 @@ fastapi>=0.110
 uvicorn>=0.29
 # Shared platform foundation, pinned by tag on purpose. v0.46.1: the shell's signed X-Identity
 # (`ai_core.signed_identity`) and `principal_from_headers`.
-ai-core @ git+https://github.com/WePrepare/Platform_Core@v0.46.1#subdirectory=python
+ai-core @ git+https://github.com/WePrepare/Platform_Core@v0.47.1#subdirectory=python
 # Cloudflare R2 snapshot persistence when GHA_R2_BUCKET is configured.
 boto3>=1.36
 # Tests
