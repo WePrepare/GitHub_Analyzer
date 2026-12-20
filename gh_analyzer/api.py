@@ -159,6 +159,15 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
         """The platform shell and start scripts probe this (module.json health_path). No candidate needed, no data."""
         return {"status": "ok", "module": "M03"}
 
+    @app.get("/v1/deps")
+    def deps():
+        """The one path every module serves; the platform System page asks each for it.
+
+        M03 calls no other module, so there is nothing to report: an empty list is the true answer, and the
+        page shows "no upstream modules" instead of an error. What it does call (GitHub, the model provider,
+        object storage) is not a module, and each of those is switched on or off by its own settings."""
+        return []
+
     # ---- GitHub connection ------------------------------------------------------------------------------------
 
     @app.get("/v1/github/authorize")

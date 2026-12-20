@@ -165,7 +165,9 @@ def test_every_v1_noun_is_routed_to_m03_by_the_site_shell(tmp_path):
         pytest.skip(f"site shell not present at {SHELL_VITE}")
     owner = _shell_owner_table(SHELL_VITE.read_text(encoding="utf-8"))
     app = create_app(service=AnalyzerService(tmp_path / "store", sync=True), agent_client_factory=Factory())
-    nouns = {r.path.split("/")[2] for r in app.routes if getattr(r, "path", "").startswith("/v1/")}
+    # `deps` is the one path every module serves. The System page reaches each module's own through
+    # /sys/m03/v1/deps, so the shell's noun table (which sends a bare /v1/deps to M13) does not apply to it.
+    nouns = {r.path.split("/")[2] for r in app.routes if getattr(r, "path", "").startswith("/v1/")} - {"deps"}
     assert {"repos", "github", "coding-profiles"} <= nouns
     wrong = {n: owner.get(n) for n in sorted(nouns) if owner.get(n) != "m03"}
     assert not wrong, f"the site shell routes these M03 nouns elsewhere (or nowhere): {wrong}"
@@ -349,6 +351,13 @@ def test_core_routes_still_work(stack, key):
     client, _, rid, _ = stack
     assert client.get("/health").status_code == 200
     assert client.get(f"/v1/repos/{rid}/decisions", headers=H).status_code == 200
+
+
+def test_deps_is_served_and_empty_because_no_other_module_is_called(stack, key):
+    client, _, _, _ = stack
+    r = client.get("/v1/deps")
+    assert r.status_code == 200
+    assert r.json() == []
 
 
 def test_github_sourced_copy_gets_missing_refs_fetched(tmp_path, key):
