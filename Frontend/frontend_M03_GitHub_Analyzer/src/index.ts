@@ -5,4 +5,6 @@ export { RepoPage } from "./pages/RepoPage";
 export { AnalysisPage } from "./pages/AnalysisPage";
 export { ProfilesPage } from "./pages/ProfilesPage";
 export { useRepo, useSubmitRepo } from "./api";
-export type { RepoView, Question, Decision, ProfilesView, ProfileQuestion } from "./types";
+// The platform's welcome links a student's coding handles while they sign up (2026-12-22).
+export { useLinkProfiles } from "./api";
+export type { RepoView, Question, Decision, ProfilesView, ProfileQuestion, Handles, Platform } from "./types";
