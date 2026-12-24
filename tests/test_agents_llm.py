@@ -63,6 +63,13 @@ def test_env_defaults(monkeypatch):
     assert t.calls[0]["headers"]["Authorization"] == f"Bearer {KEY}"
 
 
+def test_requests_name_themselves():
+    # Groq's edge refuses urllib's default User-Agent with HTTP 403 (error 1010).
+    t = Transport((200, OK_BODY))
+    make(t).chat(MSGS)
+    assert t.calls[0]["headers"]["User-Agent"] == "mnemos-gh-analyzer"
+
+
 def test_retries_then_succeeds():
     t = Transport((429, "slow down"), (500, "oops"), (200, OK_BODY))
     sleeps = []
