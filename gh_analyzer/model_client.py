@@ -220,7 +220,7 @@ class OpenAICompatClient:
         body = self._body(messages, tools, temperature, max_tokens, tool_choice)
         url = f"{self.base_url}/chat/completions"
         headers = {"Authorization": f"Bearer {self._api_key}",
-                   "Content-Type": "application/json"}
+                   "Content-Type": "application/json", "User-Agent": "mnemos-gh-analyzer"}
 
         last = "no response"
         for attempt in range(self._max_attempts):
