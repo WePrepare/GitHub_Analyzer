@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: [todo]
+    branches: [todo, main]
   pull_request:
 
 permissions:
