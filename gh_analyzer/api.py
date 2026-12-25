@@ -82,7 +82,7 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
                redirect_uri: str | None = None, client_factory=intake.GitHubClient,
                profiles: CodingProfiles | None = None, clock=time.monotonic) -> FastAPI:
     svc = service or AnalyzerService.configured()
-    book = profiles or CodingProfiles()
+    book = profiles or CodingProfiles(db=svc.database)
     client_id = client_id or os.environ.get("GITHUB_CLIENT_ID")
     client_secret = client_secret or os.environ.get("GITHUB_CLIENT_SECRET")
     redirect_uri = redirect_uri or os.environ.get("GITHUB_REDIRECT_URI")

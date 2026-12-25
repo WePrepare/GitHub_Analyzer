@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import secrets as _secrets
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -29,7 +30,9 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable
 
 PLATFORMS = ("codeforces", "leetcode", "codechef", "hackerrank")
@@ -600,12 +603,33 @@ def _iso(ts: float) -> str:
 
 
 class CodingProfiles:
-    """Per-candidate linked profiles, kept in memory like the repo records. A fresh read is reused for `ttl` seconds."""
+    """Per-candidate linked profiles. A fresh read is reused for `ttl` seconds.
 
-    def __init__(self, transport: Transport | None = None, sleep=time.sleep, clock=time.time, ttl: float = TTL_S):
+    With `db` (the service's own SQLite file) they are written as they change and read back at the next start; in memory
+    only, every restart unlinked everybody. Without it (the command line, most tests) nothing is kept."""
+
+    def __init__(self, transport: Transport | None = None, sleep=time.sleep, clock=time.time, ttl: float = TTL_S,
+                 db: str | Path | None = None):
         self.transport, self.sleep, self.clock, self.ttl = transport or default_transport, sleep, clock, ttl
         self._book: dict[str, dict[str, dict]] = {}
         self._lock = threading.RLock()
+        self._db = db
+        if db is not None:
+            with closing(sqlite3.connect(db)) as con, con:
+                con.execute("CREATE TABLE IF NOT EXISTS coding_profiles (candidate TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+                for candidate, payload in con.execute("SELECT candidate, payload FROM coding_profiles"):
+                    self._book[candidate] = json.loads(payload)
+
+    def _save(self, candidate: str) -> None:
+        """Call with the lock held."""
+        if self._db is None:
+            return
+        mine = self._book.get(candidate)
+        with closing(sqlite3.connect(self._db)) as con, con:
+            if mine:
+                con.execute("INSERT OR REPLACE INTO coding_profiles VALUES (?, ?)", (candidate, json.dumps(mine)))
+            else:
+                con.execute("DELETE FROM coding_profiles WHERE candidate = ?", (candidate,))
 
     def link(self, candidate: str, handles: dict[str, str | None]) -> dict:
         """Set or change handles. A changed handle drops its old data and gets a new verification code. None/'' unlinks."""
@@ -620,6 +644,7 @@ class CodingProfiles:
                 elif platform not in mine or mine[platform]["handle"] != handle:
                     mine[platform] = {"handle": handle, "code": "gha-" + _secrets.token_hex(4), "verified": False,
                                       "snapshot": None, "fetched_at": None, "error": None, "identity_text": ""}
+            self._save(candidate)
         return self.view(candidate)
 
     def refresh(self, candidate: str, platforms: list[str] | None = None, force: bool = False) -> dict:
@@ -652,11 +677,13 @@ class CodingProfiles:
                 if outcome["error"]["code"] == "not_found":
                     entry["snapshot"] = None
                 entry["fetched_at"] = self.clock() if entry["snapshot"] is None else entry["fetched_at"]
+                self._save(candidate)
                 return
             entry.update(snapshot={"status": outcome["status"], "stats": outcome["stats"], "profile_url": outcome["profile_url"]},
                          identity_text=outcome["identity_text"], error=None, fetched_at=self.clock())
             if entry["code"] in outcome["identity_text"]:
                 entry["verified"] = True
+            self._save(candidate)
 
     def verify(self, candidate: str) -> dict:
         """Re-read every linked profile and look for the issued code. Safe to call repeatedly."""
@@ -709,6 +736,7 @@ class CodingProfiles:
     def delete(self, candidate: str) -> None:
         with self._lock:
             self._book.pop(candidate, None)
+            self._save(candidate)
 
 
 VERIFY_WHERE = {

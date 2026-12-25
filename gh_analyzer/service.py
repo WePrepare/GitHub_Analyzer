@@ -95,7 +95,7 @@ class AnalyzerService:
         self._lock = threading.RLock()
         self._pool = None if sync else ThreadPoolExecutor(max_workers=workers)
         self.analyses_run = 0          # for the cache test and for a metric
-        self._manifest_db = self.storage / "records.sqlite3"
+        self._manifest_db = self.database = self.storage / "records.sqlite3"
         with closing(sqlite3.connect(self._manifest_db)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
             manifests = db.execute("SELECT id, payload FROM records").fetchall()
