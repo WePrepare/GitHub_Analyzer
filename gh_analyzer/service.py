@@ -25,8 +25,10 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ai_core import student_keys
+
 from . import architecture, contribution, explain_gate, identity, intake, inventory, no_repo, pipeline, snapshot
-from .model_client import ChatClient, OpenAICompatClient
+from .model_client import DEFAULT_BASE_URL, ChatClient, OpenAICompatClient
 from .object_storage import SnapshotStore
 
 MAX_CORRECTION_CHARS = 2000
@@ -164,6 +166,18 @@ class AnalyzerService:
             self._pool.submit(self._run, rec)
         return rec
 
+    def _summary_for(self, candidate_id: str) -> ChatClient | None:
+        """The summary's model client for this student: on their own Groq key when they saved one, and on no other
+        when STUDENT_KEYS=required (`ai_core.student_keys`). None leaves the summary out."""
+        client = self._summary_client
+        if not isinstance(client, OpenAICompatClient):
+            return client
+        if client.base_url != DEFAULT_BASE_URL:              # not Groq: students have no key for it
+            return None if student_keys.required() else client
+        with student_keys.acting_for(candidate_id):
+            keys = student_keys.keys_for("groq", [client._api_key])
+        return client.with_key(keys[0]) if keys else None
+
     def _run(self, rec: Record) -> None:
         rec.status = "running"
         self._event(rec, "started")
@@ -196,9 +210,10 @@ class AnalyzerService:
         except Exception as exc:
             self._finish_failed(rec, FALLBACK_MESSAGE, code="unexpected", detail=repr(exc))
             return
-        if self._summary_client:
+        summary_client = self._summary_for(rec.candidate_id)
+        if summary_client:
             facts = result["student"]["understanding"]
-            summary = architecture.summarize(self._summary_client, facts, result["student"]["diagrams"]["graph"])
+            summary = architecture.summarize(summary_client, facts, result["student"]["diagrams"]["graph"])
             if summary:
                 facts["architecture_summary"] = summary
         with self._lock:

@@ -155,6 +155,11 @@ class OpenAICompatClient:
         self._timeout = timeout
         self._max_attempts = max_attempts
 
+    def with_key(self, api_key: str) -> OpenAICompatClient:
+        """The same client on another key. A new object: no key is left behind for the next student."""
+        return OpenAICompatClient(api_key, self.base_url, self.model, self._transport, self._sleep,
+                                  timeout=self._timeout, max_attempts=self._max_attempts)
+
     def __repr__(self) -> str:
         return f"OpenAICompatClient(model={self.model!r}, base_url={self.base_url!r})"
 
