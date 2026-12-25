@@ -189,9 +189,9 @@ def _ts(s: str | None) -> datetime | None:
         return None
 
 
-def resolve(url: str, client: GitHubClient | None = None) -> dict:
+def resolve(url: str, client: GitHubClient | None = None, local: bool = True) -> dict:
     """Turn what the student pasted into {owner, name, repo, sha?}. Network only when a client is given."""
-    kind, ref = snapshot.parse_target(url)       # raises SnapshotError with a named message for gists / users / orgs / junk
+    kind, ref = snapshot.parse_target(url, local)       # raises SnapshotError with a named message for gists / users / orgs / junk
     if kind == "local":
         return {"kind": "local", "repo": ref.name, "target": str(ref)}
     owner, name = str(ref).split("/", 1)
