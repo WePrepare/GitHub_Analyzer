@@ -16,7 +16,7 @@ H = {"X-Candidate-Id": "cand-1"}
 @pytest.fixture
 def stack(tmp_path, tmp_repo):
     repo = build(tmp_repo)
-    svc = AnalyzerService(tmp_path / "store", sync=True)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True)
     return TestClient(create_app(svc)), svc, repo
 
 
@@ -87,7 +87,7 @@ def test_confirming_re_reads_the_pinned_snapshot_instead_of_analysing_from_scrat
 
 def test_the_same_commit_is_analysed_once_per_candidate(tmp_path, tmp_repo):
     repo = build(tmp_repo)
-    svc = AnalyzerService(tmp_path / "store", sync=True)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True)
     sha = snapshot.git(repo, "rev-parse", "HEAD").strip()
 
     class Fixed(intake.GitHubClient):
@@ -139,7 +139,7 @@ def test_explain_gate_needs_identity_then_picks_a_function_the_student_wrote_FR_
 
 def test_explain_gate_does_not_pick_code_someone_else_wrote(tmp_path, tmp_repo):
     repo = build(tmp_repo)
-    svc = AnalyzerService(tmp_path / "store", sync=True)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True)
     client = TestClient(create_app(svc))
     rid = submit(client, repo)
     client.post(f"/v1/repos/{rid}/identities/confirm", json={"emails": ["ben@example.com"]}, headers=H)
@@ -160,7 +160,7 @@ def test_secrets_reach_only_the_owner_via_security_notices_never_the_read(stack)
 
 def test_delete_removes_the_record_and_the_stored_snapshot(tmp_path, tmp_repo):
     repo = build(tmp_repo)
-    svc = AnalyzerService(tmp_path / "store", sync=True)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True)
     client = TestClient(create_app(svc))
     rid = submit(client, repo)
     assert client.delete(f"/v1/repos/{rid}", headers=H).status_code == 204
@@ -181,7 +181,7 @@ def test_an_empty_repository_ends_in_the_no_repo_path_with_a_project_round_EC_3_
     empty = tmp_path / "empty"
     empty.mkdir()
     snapshot.git(empty, "init", "-q", "-b", "main", check=False)
-    svc = AnalyzerService(tmp_path / "store", sync=True)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True)
     client = TestClient(create_app(svc))
     rid = submit(client, empty)
     body = client.get(f"/v1/repos/{rid}", headers=H).json()
@@ -193,7 +193,7 @@ def test_when_everything_fails_the_student_gets_the_no_repo_path_not_an_error_FR
     def boom(target, workdir):
         raise RuntimeError("disk on fire")
 
-    svc = AnalyzerService(tmp_path / "store", sync=True, snapshotter=boom)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True, snapshotter=boom)
     client = TestClient(create_app(svc))
     rid = submit(client, "owner/name")
     body = client.get(f"/v1/repos/{rid}", headers=H).json()
@@ -302,3 +302,52 @@ def test_token_is_forgotten_after_its_ttl():
     now[0] = 8 * 3600 + 1
     r = c.get("/v1/github/repos", headers={"X-Candidate-Id": "u1"})
     assert r.status_code == 401 and r.json()["error"]["code"] == "not_connected"
+
+
+# ---- 2026-12-25: a folder on the server is not a target, and "Delete everything" reaches M03 --------------------
+
+
+def test_a_path_on_the_server_is_not_a_repository(tmp_path, tmp_repo):
+    """The analysis of a folder would hand its code back to whoever named it."""
+    repo = build(tmp_repo)
+    client = TestClient(create_app(AnalyzerService(tmp_path / "store", sync=True)))
+    for body in ({"url": str(repo)}, {"repo_id": str(repo)}):
+        r = client.post("/v1/repos", json=body, headers=H)
+        assert r.status_code == 400 and r.json()["error"]["code"] == "not_a_repository"
+    missing = client.post("/v1/repos", json={"url": str(tmp_path / "nothing-here")}, headers=H)
+    assert missing.json() == r.json()          # and the answer does not say which paths exist
+    assert client.get("/v1/repos", headers=H).json() == {"repos": []}
+
+
+def test_the_configured_service_never_reads_folders(tmp_path, monkeypatch):
+    monkeypatch.setenv("GHA_STORAGE", str(tmp_path / "store"))
+    monkeypatch.delenv("GHA_R2_BUCKET", raising=False)
+    assert AnalyzerService.configured().local_paths is False
+
+
+def test_erasing_a_student_removes_their_repositories_and_nobody_elses(stack):
+    client, svc, repo = stack
+    mine, other = submit(client, repo), {"X-Candidate-Id": "cand-2"}
+    theirs = client.post("/v1/repos", json={"url": str(repo)}, headers=other).json()["id"]
+    client.put("/v1/coding-profiles", json={"leetcode": "asha"}, headers=H)
+
+    assert client.delete("/v1/repos/candidate/cand-1").status_code == 401
+    assert client.delete("/v1/repos/candidate/cand-1", headers=other).status_code == 403
+    r = client.delete("/v1/repos/candidate/cand-1", headers=H)
+
+    assert r.status_code == 200
+    assert r.json()["deleted"] == {"repositories": 1, "coding_profiles": 1, "github_connections": 0}
+    assert client.get(f"/v1/repos/{mine}", headers=H).status_code == 404
+    assert client.get("/v1/coding-profiles", headers=H).json()["profiles"] == []
+    assert client.get(f"/v1/repos/{theirs}", headers=other).status_code == 200
+    assert client.delete("/v1/repos/candidate/cand-1", headers=H).json()["deleted"]["repositories"] == 0
+
+
+def test_a_copy_left_by_a_restart_is_cleared_and_a_kept_one_stays(tmp_path):
+    store = tmp_path / "store"
+    AnalyzerService(store, sync=True)
+    orphan = store / "0f8fad5b-d9cb-469f-a165-70867728950e"
+    (orphan / "repo").mkdir(parents=True)
+    (store / ".context_cache").mkdir(exist_ok=True)
+    AnalyzerService(store, sync=True)
+    assert not orphan.exists() and (store / ".context_cache").exists()

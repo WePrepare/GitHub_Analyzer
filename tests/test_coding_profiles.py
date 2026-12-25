@@ -498,3 +498,30 @@ def test_codeforces_counts_each_topic_by_difficulty_for_the_problem_solving_ladd
     assert rows["graphs"]["hard"] == 1 and rows["dp"]["medium"] == 1
     assert s["tag_levels"][0]["tag"] == "greedy", "most solved first"
     assert all(set(r) == {"tag", "solved", "easy", "medium", "hard"} for r in s["tag_levels"]), "no topic as a key"
+
+
+# ---- 2026-12-25: linked profiles outlive a restart -------------------------------------------------------------
+
+
+def test_linked_profiles_are_there_after_a_restart_and_gone_after_a_delete(tmp_path):
+    db = tmp_path / "records.sqlite3"
+    before = cp.CodingProfiles(db=db)
+    before.link("cand-1", {"leetcode": "asha"})
+    before._store("cand-1", "leetcode", "asha", {"status": "ok", "stats": {"solved_total": 12}, "profile_url": "u",
+                                                 "identity_text": before._book["cand-1"]["leetcode"]["code"]})
+
+    after = cp.CodingProfiles(db=db)
+    assert after.view("cand-1") == before.view("cand-1")
+    row = after.view("cand-1")["profiles"][0]
+    assert row["verified"] and row["stats"]["solved_total"] == 12
+
+    after.delete("cand-1")
+    assert cp.CodingProfiles(db=db).view("cand-1")["profiles"] == []
+
+
+def test_unlinking_the_last_profile_leaves_no_row(tmp_path):
+    db = tmp_path / "records.sqlite3"
+    book = cp.CodingProfiles(db=db)
+    book.link("cand-1", {"leetcode": "asha"})
+    book.link("cand-1", {"leetcode": ""})
+    assert cp.CodingProfiles(db=db)._book == {}

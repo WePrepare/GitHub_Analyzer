@@ -5,7 +5,7 @@ Everything that touches the network goes through one `transport` function, so th
 testable without GitHub.
 
 Named errors, never a stack trace:
-  EC-3.6   private repo       -> 404 looks the same as "does not exist"; we say both and offer the zip / skip path
+  EC-3.6   private repo       -> 404 looks the same as "does not exist"; we say both and offer the skip path
   EC-3.14  gist / user / org  -> from snapshot.parse_target
   EC-3.15  rate limit         -> wait and retry with backoff; the student sees "GitHub is busy, I'll keep trying"
   EC-3.17  200 repos          -> rank, return the top 8; the rest are searchable by name
@@ -28,7 +28,7 @@ API = "https://api.github.com"
 AUTHORIZE = "https://github.com/login/oauth/authorize"
 TOKEN = "https://github.com/login/oauth/access_token"
 BUSY = "GitHub is busy, I'll keep trying."
-PRIVATE_NOTE = "Private repositories are not visible with this connection. Paste a link or upload a zip to include one."
+PRIVATE_NOTE = "Private repositories are not visible with this connection, and I cannot read them from a link either. Pick a public one."
 MAX_WAIT_S = 60.0
 LOC_PER_KB = 20      # a crude estimate used ONLY to order the picker; the real count comes from the snapshot
 
@@ -169,7 +169,7 @@ class GitHubClient:
 
 def _private(owner: str, name: str) -> IntakeError:
     return IntakeError(f"I cannot read {owner}/{name}. It is private, or the name is wrong. I only ask for access to public repositories.",
-                       "private_or_missing", ["upload_zip", "continue_without_repo", "paste_link"])
+                       "private_or_missing", ["continue_without_repo", "paste_link"])
 
 
 def to_ranking_meta(r: dict) -> dict:
@@ -189,9 +189,9 @@ def _ts(s: str | None) -> datetime | None:
         return None
 
 
-def resolve(url: str, client: GitHubClient | None = None) -> dict:
+def resolve(url: str, client: GitHubClient | None = None, local: bool = True) -> dict:
     """Turn what the student pasted into {owner, name, repo, sha?}. Network only when a client is given."""
-    kind, ref = snapshot.parse_target(url)       # raises SnapshotError with a named message for gists / users / orgs / junk
+    kind, ref = snapshot.parse_target(url, local)       # raises SnapshotError with a named message for gists / users / orgs / junk
     if kind == "local":
         return {"kind": "local", "repo": ref.name, "target": str(ref)}
     owner, name = str(ref).split("/", 1)

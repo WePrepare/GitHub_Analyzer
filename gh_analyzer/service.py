@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import threading
@@ -29,6 +30,7 @@ from .model_client import ChatClient, OpenAICompatClient
 from .object_storage import SnapshotStore
 
 MAX_CORRECTION_CHARS = 2000
+_RECORD_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 FALLBACK_MESSAGE = "I could not read this repository, so we will do a project round instead. It is just as useful."
 
 
@@ -77,8 +79,11 @@ class AnalyzerService:
 
     def __init__(self, storage_dir: str | Path, client: intake.GitHubClient | None = None, workers: int = 2, sync: bool = False,
                  reference_corpus: str | None = None, snapshotter=None,
-                 objects: SnapshotStore | None = None, summary_client: ChatClient | None = None):
+                 objects: SnapshotStore | None = None, summary_client: ChatClient | None = None, local_paths: bool = False):
         self.storage = Path(storage_dir)
+        # A student's request names the target. With folders allowed, a path to any repository on this server would be
+        # read back to them, so only a caller that owns this machine (a test) turns it on.
+        self.local_paths = local_paths
         self.storage.mkdir(parents=True, exist_ok=True)
         self.client = client
         self.reference_corpus = reference_corpus
@@ -90,10 +95,15 @@ class AnalyzerService:
         self._lock = threading.RLock()
         self._pool = None if sync else ThreadPoolExecutor(max_workers=workers)
         self.analyses_run = 0          # for the cache test and for a metric
-        self._manifest_db = self.storage / "records.sqlite3"
+        self._manifest_db = self.database = self.storage / "records.sqlite3"
         with closing(sqlite3.connect(self._manifest_db)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
             manifests = db.execute("SELECT id, payload FROM records").fetchall()
+        # A copy cloned for a read that a restart cut short has no record, so nobody could delete it.
+        known = {record_id for record_id, _ in manifests}
+        for folder in self.storage.iterdir():
+            if folder.is_dir() and _RECORD_ID.fullmatch(folder.name) and folder.name not in known:
+                shutil.rmtree(folder, ignore_errors=True)
         for record_id, payload in manifests:
             try:
                 data = json.loads(payload)
@@ -133,7 +143,7 @@ class AnalyzerService:
     def submit(self, candidate_id: str, url: str, resume_claims: list[dict] | None = None, resume_titles: list[str] | None = None,
                hints: list[str] | None = None, fork_of: str | None = None, client: intake.GitHubClient | None = None) -> Record:
         """Validate the target and queue the job. Raises intake/snapshot errors that are the student's to fix (a gist, a user page)."""
-        info = intake.resolve(url, client or self.client)      # raises with a named message; network only if a client is set
+        info = intake.resolve(url, client or self.client, self.local_paths)      # raises with a named message; network only if a client is set
         sha = info.get("sha")
         with self._lock:
             if sha:
@@ -160,7 +170,7 @@ class AnalyzerService:
         workdir = self.storage / rec.id
         try:
             snap = (self._snapshotter(rec.target, str(workdir)) if self._snapshotter else
-                    snapshot.snapshot(rec.target, str(workdir), expected_sha=rec.pinned_sha))
+                    snapshot.snapshot(rec.target, str(workdir), expected_sha=rec.pinned_sha, local=self.local_paths))
             if rec.pinned_sha and rec.pinned_sha.lower() != snap.sha.lower():
                 snap.cleanup()
                 raise snapshot.SnapshotError("The repository changed before its requested commit could be read.")
@@ -348,6 +358,14 @@ class AnalyzerService:
             rec.snap.cleanup()
         shutil.rmtree(self.storage / rec.id, ignore_errors=True)
         rec.snap, rec.result = None, None
+
+    def erase(self, candidate_id: str) -> int:
+        """Delete every repository this student had read, with its copy. How many there were."""
+        with self._lock:
+            recs = [r for r in self._records.values() if r.candidate_id == candidate_id]
+        for rec in recs:
+            self.delete(rec)
+        return len(recs)
 
     def metrics(self) -> dict:
         """What AC-3.7 and AC-3.9 are computed from. Counts only; no student content."""

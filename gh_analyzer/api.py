@@ -16,12 +16,14 @@ import os
 import time
 from typing import Iterator
 
+from ai_core.guard import require_candidate
+from ai_core.identity import Principal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import coding_profiles, guard, identity, intake, snapshot
-from .auth import caller, install_from_env
+from .auth import caller, calling, install_from_env
 from .coding_profiles import CodingProfiles
 from .service import AnalyzerService, NotFound, Record, StorageUnavailable
 
@@ -80,7 +82,7 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
                redirect_uri: str | None = None, client_factory=intake.GitHubClient,
                profiles: CodingProfiles | None = None, clock=time.monotonic) -> FastAPI:
     svc = service or AnalyzerService.configured()
-    book = profiles or CodingProfiles()
+    book = profiles or CodingProfiles(db=svc.database)
     client_id = client_id or os.environ.get("GITHUB_CLIENT_ID")
     client_secret = client_secret or os.environ.get("GITHUB_CLIENT_SECRET")
     redirect_uri = redirect_uri or os.environ.get("GITHUB_REDIRECT_URI")
@@ -336,6 +338,22 @@ def create_app(service: AnalyzerService | None = None, client_id: str | None = N
     @app.delete("/v1/coding-profiles", status_code=204)
     def delete_profiles(x_candidate_id: str | None = Depends(caller)):
         book.delete(who(x_candidate_id))
+
+    @app.delete("/v1/repos/candidate/{candidate_id}", tags=["rights"])
+    def erase_candidate(candidate_id: str, principal: Principal | None = Depends(calling)):
+        """Settings, "Delete everything": this student's repositories and our copies of them, their linked coding
+        profiles, and their GitHub connection. The student or an admin only. An erase of nothing is not an error."""
+        who(principal.subject if principal else None)
+        require_candidate(principal, candidate_id)
+        try:
+            repos = svc.erase(candidate_id)
+        except StorageUnavailable as exc:
+            return _err(503, "storage_unavailable", str(exc), ["retry"])
+        profiles = len(book.view(candidate_id)["profiles"])
+        book.delete(candidate_id)
+        connections = 1 if tokens.pop(candidate_id) else 0
+        return _ok({"module": "M03", "candidate_id": candidate_id,
+                    "deleted": {"repositories": repos, "coding_profiles": profiles, "github_connections": connections}})
 
     @app.delete("/v1/repos/{repo_id}", status_code=204)
     def delete_repo(repo_id: str, x_candidate_id: str | None = Depends(caller)):

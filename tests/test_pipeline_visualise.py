@@ -100,7 +100,7 @@ def test_cache_not_written_into_repo_when_no_cache_dir(repo):
 
 
 def test_endpoint_diagrams(tmp_path, repo):
-    svc = AnalyzerService(tmp_path / "store", sync=True)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True)
     client = TestClient(create_app(svc))
     rid = client.post("/v1/repos", json={"url": str(repo)}, headers=H).json()["id"]
     r = client.get(f"/v1/repos/{rid}/diagrams", headers=H)
@@ -169,7 +169,7 @@ def test_readme_text_skips_non_text_files(tmp_path):
 
 
 def test_delete_removes_sha_cache_folder(tmp_path, repo):
-    svc = AnalyzerService(tmp_path / "store", sync=True)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True)
     rec = svc.submit("cand-1", str(repo))
     sha_dir = tmp_path / "store" / ".context_cache" / rec.pinned_sha
     assert sha_dir.is_dir()
@@ -178,7 +178,7 @@ def test_delete_removes_sha_cache_folder(tmp_path, repo):
 
 
 def test_delete_keeps_sha_cache_while_another_record_pins_it(tmp_path, repo):
-    svc = AnalyzerService(tmp_path / "store", sync=True)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True)
     a, b = svc.submit("cand-1", str(repo)), svc.submit("cand-2", str(repo))
     assert a.pinned_sha == b.pinned_sha
     sha_dir = tmp_path / "store" / ".context_cache" / a.pinned_sha

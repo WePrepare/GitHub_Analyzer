@@ -90,12 +90,14 @@ def git(root: Path, *args: str, timeout: int = GIT_TIMEOUT_S, check: bool = True
     return r.stdout
 
 
-def parse_target(target: str) -> tuple[str, str | Path]:
-    """Decide what the user gave us. Named errors for things that are not a repository (EC-3.14)."""
+def parse_target(target: str, local: bool = True) -> tuple[str, str | Path]:
+    """Decide what the user gave us. Named errors for things that are not a repository (EC-3.14).
+
+    `local` lets a folder on this machine be a target. That is for the command line, where the folder is the person's
+    own. On a server the folders are the server's, so the service passes False and a path is just not a repository."""
     t = target.strip()
-    p = Path(t)
-    if p.is_dir():
-        return "local", p.resolve()
+    if local and Path(t).is_dir():
+        return "local", Path(t).resolve()
     low = t.lower()
     if "gist.github.com" in low:
         raise SnapshotError("That is a gist, not a repository. Paste the link to a repository, like github.com/owner/name.")
@@ -152,8 +154,8 @@ def _clone(repo: str, dest: Path, depth: int) -> None:
         raise SnapshotError(f"Could not clone {repo}: {msg[:160]}")
 
 
-def snapshot(target: str, workdir: str | None = None, *, expected_sha: str | None = None) -> Snapshot:
-    kind, ref = parse_target(target)
+def snapshot(target: str, workdir: str | None = None, *, expected_sha: str | None = None, local: bool = True) -> Snapshot:
+    kind, ref = parse_target(target, local)
     notes: list[str] = []
     tmp = None
     if kind == "local":

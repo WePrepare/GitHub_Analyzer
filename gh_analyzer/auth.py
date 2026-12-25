@@ -12,14 +12,19 @@ unverified caller is still the same 401.
 
 from __future__ import annotations
 
-from ai_core.identity import principal_from_headers
+from ai_core.identity import Principal, principal_from_headers
 from ai_core.signed_identity import install_from_env
 from fastapi import Request
 
-__all__ = ["caller", "install_from_env"]
+__all__ = ["caller", "calling", "install_from_env"]
+
+
+def calling(request: Request) -> Principal | None:
+    """The calling person with their role, or None for nobody."""
+    return principal_from_headers(dict(request.headers))
 
 
 def caller(request: Request) -> str | None:
     """The calling person's id, or None for nobody."""
-    principal = principal_from_headers(dict(request.headers))
+    principal = calling(request)
     return principal.subject if principal is not None else None

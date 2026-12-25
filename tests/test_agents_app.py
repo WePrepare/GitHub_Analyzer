@@ -78,7 +78,7 @@ def key(monkeypatch):
 @pytest.fixture
 def stack(tmp_path):
     repo = feature_repo(tmp_path)
-    svc = AnalyzerService(tmp_path / "store", sync=True)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True)
     factory = Factory()
     client = TestClient(create_app(service=svc, agent_client_factory=factory))
     r = client.post("/v1/repos", json={"url": str(repo)}, headers=H)
@@ -164,7 +164,7 @@ def test_every_v1_noun_is_routed_to_m03_by_the_site_shell(tmp_path):
     if not SHELL_VITE.is_file():
         pytest.skip(f"site shell not present at {SHELL_VITE}")
     owner = _shell_owner_table(SHELL_VITE.read_text(encoding="utf-8"))
-    app = create_app(service=AnalyzerService(tmp_path / "store", sync=True), agent_client_factory=Factory())
+    app = create_app(service=AnalyzerService(tmp_path / "store", sync=True, local_paths=True), agent_client_factory=Factory())
     # `deps` is the one path every module serves. The System page reaches each module's own through
     # /sys/m03/v1/deps, so the shell's noun table (which sends a bare /v1/deps to M13) does not apply to it.
     nouns = {r.path.split("/")[2] for r in app.routes if getattr(r, "path", "").startswith("/v1/")} - {"deps"}
@@ -376,7 +376,7 @@ def test_github_sourced_copy_gets_missing_refs_fetched(tmp_path, key):
         run(dest.parent, "clone", "-q", "--single-branch", "--branch", "main", str(upstream), str(dest))
         return dataclasses.replace(snapshot.snapshot(str(dest)), source="github", _tmp=str(workdir))
 
-    svc = AnalyzerService(tmp_path / "store", sync=True, snapshotter=single_branch_clone)
+    svc = AnalyzerService(tmp_path / "store", sync=True, local_paths=True, snapshotter=single_branch_clone)
     client = TestClient(create_app(service=svc, agent_client_factory=Factory()))
     rid = client.post("/v1/repos", json={"url": str(upstream)}, headers=H).json()["id"]
     rec = svc.get(rid, "cand-1")

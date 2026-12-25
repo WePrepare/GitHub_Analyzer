@@ -55,6 +55,7 @@ LIMIT = "You have used the {n} reviews allowed for this repository this hour. Tr
 FAILED = "The review could not be finished. Nothing in your repository was changed. Try again later."
 
 _REPO_PATH = re.compile(r"^/v1/repos/([^/]+)/?$")
+_ERASE_PATH = re.compile(r"^/v1/repos/candidate/([^/]+)/?$")
 
 
 class PRReview(BaseModel):
@@ -107,6 +108,11 @@ class PRJobs:
             for k in [k for k, j in self.jobs.items() if j.repo_id == repo_id]:
                 del self.jobs[k]
             self.starts.pop(repo_id, None)
+
+    def drop_candidate(self, candidate_id: str) -> None:
+        with self.lock:
+            for k in [k for k, j in self.jobs.items() if j.candidate_id == candidate_id]:
+                self.starts.pop(self.jobs.pop(k).repo_id, None)
 
 
 def _configured() -> bool:
@@ -170,6 +176,10 @@ def create_app(service: AnalyzerService | None = None,
             m = _REPO_PATH.match(request.url.path)
             if m:
                 book.drop_repo(m.group(1))
+        if request.method == "DELETE" and response.status_code == 200:
+            m = _ERASE_PATH.match(request.url.path)
+            if m:
+                book.drop_candidate(m.group(1))
         return response
 
     # Under `github`, not `agents`: the site shell routes /v1/<first noun> to one module and `agents` is M06's.

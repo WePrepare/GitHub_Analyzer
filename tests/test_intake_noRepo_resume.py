@@ -67,11 +67,11 @@ def test_rate_limit_reset_header_is_honoured():
     assert ("slept", 31.0) in n
 
 
-def test_a_private_or_missing_repo_offers_zip_or_skip_EC_3_6():
+def test_a_private_or_missing_repo_offers_only_what_exists_EC_3_6():
     c = intake.GitHubClient(transport=lambda *a: (404, {}, {"message": "Not Found"}))
     with pytest.raises(intake.IntakeError) as e:
         intake.resolve("owner/hidden", c)
-    assert e.value.code == "private_or_missing" and {"upload_zip", "continue_without_repo"} <= set(e.value.offer)
+    assert e.value.code == "private_or_missing" and e.value.offer == ["continue_without_repo", "paste_link"]
 
 
 def test_resolve_pins_a_sha_for_a_public_repo():
